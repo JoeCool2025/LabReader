@@ -198,6 +198,10 @@ casn = {
     '38380-08-4': ['pcb 156', "1,1'-biphenyl, 2,3,3',4,4',5-hexachloro-", "2,3,3',4,4',5-hexachlorobiphenyl", "2,3,4,4',5,5'-hexachlorobiphenyl", "2,3,3',4,4',5-hexachloro-1,1'-biphenyl", "2,3,3',4,4',5-hxcb", 'cb 156', "3,4,2',3',4',5'-hexachlorobiphenyl", "2,3,4,5,3',4'-hexachlorobiphenyl"],
     '32774-16-6': ["3,3',4,4',5,5'-hexachlorobiphenyl", 'cb 169', 'hxcb 169', "3,4,5,3',4',5'-hexachlorobiphenyl", "3,3',4,4',5,5'-hexachloro-1,1'-biphenyl", 'h 6cb 169', "biphenyl, 3,3',4,4',5,5'-hexachloro-", 'pcb 169', "1,1'-biphenyl, 3,3',4,4',5,5'-hexachloro-"],
     '65510-44-3': ['pcb 123', "2,3',4,4',5'-pentachlorobiphenyl", "2',3,4,4',5-pentachloro-1,1'-biphenyl", 'cb 123', "2',3,4,4',5-pecb", "1,1-biphenyl, 2,3',4,4',5'-pentachloro-", "2,3',4,4',5'-pentachloro-1,1'-biphenyl", "2',3,4,4',5-pentachlorobiphenyl"],
+    '31508-00-6': ['pcb 118', 'cb 118', "2,3',4,4',5-pentachloro-1,1'-biphenyl", "1,1'-biphenyl, 2,3',4,4',5-pentachloro-", "biphenyl, 2,3',4,4',5-pentachloro-", "2,3',4,4',5-pecb", 'cde-99', "3,4,2',4',5'-pentachlorobiphenyl", "2,4,5,3',4'-pentachlorobiphenyl"],
+    '32774-16-6': ["3,3',4,4',5,5'-hexachlorobiphenyl", 'cb 169', 'hxcb 169', "3,4,5,3',4',5'-hexachlorobiphenyl", "3,3',4,4',5,5'-hexachloro-1,1'-biphenyl", 'h 6cb 169', "biphenyl, 3,3',4,4',5,5'-hexachloro-", 'pcb 169', "1,1'-biphenyl, 3,3',4,4',5,5'-hexachloro-"],
+    '74472-37-0': ['pcb 114', "2,3,4,4',5-pentachloro-1,1'-biphenyl", "2,3,4,5,4'-pentachlorobiphenyl", "4'-choro-2,3,4,5-tetrachlorobiphenyl", 'cb 114', "1,1'-biphenyl, 2,3,4,4',5-pentachloro-", "2,3,4,4',5-pentachlorobiphenyl"],
+    '57465-28-8': ['pcb 126', 'p 5cb 126', "3,4,5,3',4'-pentachlorobiphenyl", 'cb 126', "3,3',4,4',5'-pentachlorobiphenyl", "3,3',4,4',5-pentachloro-1,1'-biphenyl", "1,1'-biphenyl, 3,3',4,4',5-pentachloro-", 'polychlorinated biphenyl-126', "3,3',4,4',5-pentachlorobiphenyl", 'pncp 176', "3,4,3',4',5'-pentachlorobiphenyl"],
     
 }
 

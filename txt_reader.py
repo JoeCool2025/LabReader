@@ -31,7 +31,7 @@ def address_layout(old, new):
         [sg.Button('Select', key='-SELECT-', disabled=True), sg.Button('Unique ID', key='-ID-')]
     ]
 
-def standardize_address(conn, location_table, site, fieldid, address_cache):
+def standardize_address(conn, fieldid, address_cache, unique_cache):
     metadata_obj = MetaData()
     gw_location_table = Table('gw_locations', metadata_obj, autoload_with=conn)
     soil_location_table = Table('soil_locations', metadata_obj, autoload_with=conn)
@@ -44,7 +44,8 @@ def standardize_address(conn, location_table, site, fieldid, address_cache):
         result = conn.execute(text(f'SELECT DISTINCT Address from {table.name}'))
         for row in result:
             if row.Address not in options:
-                options.append(row.Address)
+                if row.Address not in unique_cache:
+                    options.append(row.Address)
 
     if fieldid in options or options == []:
         return fieldid
@@ -55,15 +56,30 @@ def standardize_address(conn, location_table, site, fieldid, address_cache):
         old_add = sg.Window(
             'Select Old Address',
             [[sg.Text('Could not detect old Address, please select:')],
-             [sg.Listbox(options, size=(20,5), key='-OPTLIST-', select_mode='LISTBOX_SELECT_MODE_SINGLE')], [sg.Button('Okay', key='-OK-')]]
+             [sg.Listbox(options, size=(20,5), key='-OPTLIST-', select_mode='LISTBOX_SELECT_MODE_SINGLE', enable_events=True)],
+             [sg.Button('Okay', key='-OK-', disabled=True)]],
+            enable_close_attempted_event=True,
         ).Finalize()
         while True:
             event, values = old_add.read()
-            if event == sg.WINDOW_CLOSE_ATTEMPTED_EVENT:
+            if event == sg.WIN_CLOSE_ATTEMPTED_EVENT:
                 sg.Popup('Please Select Address')
+                continue
+            if event == '-OPTLIST-':
+                old_add['-OK-'].update(
+                    disabled=not bool(values.get('-OPTLIST-'))
+                )
             if event == '-OK-':
-                options = values['-OPTLIST-']
+                selected_options = values.get('-OPTLIST-', [])
+                if not selected_options:
+                    old_add['-OK-'].update(disabled=True)
+                    continue
+                options = selected_options
                 break
+            if event in (sg.WIN_CLOSED, sg.WINDOW_CLOSED):
+                raise RuntimeError(
+                    'Address selection window closed before an address was selected'
+                )
         old_add.close()
 
     address_correction = sg.Window(
@@ -94,6 +110,7 @@ def standardize_address(conn, location_table, site, fieldid, address_cache):
                 return options[0]
             if event == '-ID-':
                 address_cache[fieldid] = fieldid
+                unique_cache.append(fieldid)
                 return fieldid
     finally:
         address_correction.close()
@@ -136,6 +153,7 @@ def make_site_name(location, sample_date):
 
 def make_result_record(location, analyte, casn, sample_date, result, result_unit, mdl, flag):
     # Build the shared result fields used by each matrix-specific table
+    location = str(location)
     try:
         if result.lower() == 'nd':
             result = None
@@ -232,10 +250,33 @@ def columns_to_title_case(df):
         df.rename(columns={'Qaqc': 'QAQC'}, inplace=True)
         df.rename(columns={'Srpid': 'SRPID'}, inplace=True)
         df.rename(columns={'Tdanalyz': 'Tdanalyze'}, inplace=True)
+        df.rename(columns={'Danalyz': 'Tdanalyze'}, inplace=True)
+        df.rename(columns={'Danalyze': 'Tdanalyze'}, inplace=True)
         df.rename(columns={'Sampmeth': 'Sampmethod'}, inplace=True)
     except Exception as e:
         raise ValueError(f"Error renaming columns: {e}")
     return df
+
+def _repair_empty_samplabid(df, df2):
+    ids = df[['Sampnum', 'Labid']].drop_duplicates('Sampnum')
+    ids = ids.set_index('Sampnum')['Labid']
+    if 'Samplabid' not in df2.columns.values:
+        df2['Samplabid'] = pd.NA
+    for idx in df2.index.values:
+        name, lab = df2.loc[idx, ['Sampnum', 'Samplabid']]
+        if pd.isna(lab) or (isinstance(lab, str) and not lab.strip()):
+            try:
+                df2.at[idx, 'Samplabid'] = ids.loc[name]
+            except KeyError:
+                raise KeyError(f"Samplabid repair could not be completed: error at index {idx}")
+    return df2
+def _repair_qaqc(df, df2=None):
+    if df2 is None:
+        df['QAQC'] = df['Labid'].str.split('_').str[0]
+        return df
+    else:
+        df2['QAQC'] = df2['Samplabid'].str.split('_').str[0]
+        return df2
 
 def _validate_import_data(file, samp_file):
     """Parse the input files and exercise conversions used by the importer."""
@@ -243,6 +284,11 @@ def _validate_import_data(file, samp_file):
     df2 = pd.read_csv(samp_file, sep='\t')
     df = columns_to_title_case(df)
     df2 = columns_to_title_case(df2)
+    df2 = _repair_empty_samplabid(df, df2)
+    if 'QAQC' not in df.columns.values or df['QAQC'].hasnans:
+        df = _repair_qaqc(df)
+    if 'QAQC' not in df2.columns.values or df2['QAQC'].hasnans:
+        df2 = _repair_qaqc(df, df2)
     v, m = findlabtype(df2)
     df2 = assign_matrix_values(df2, v, m)
     mapping = df2.set_index('Samplabid')['Matrix']
@@ -334,6 +380,7 @@ def _import_tsv(file, db, samp_file, df, df2):
         progress_window.read(timeout=0)
 
     address_cache = {}
+    unique_cache = []
     with import_transaction(engine, progress_window) as conn:
         # Keep the source data table in the same transaction as the import.
         try:
@@ -442,8 +489,12 @@ def _import_tsv(file, db, samp_file, df, df2):
             )
             if labtype == 'Groundwater':
                 insert_result(conn, gw_data, result_record)
+                gw_cols = ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Depth_Top', 'Depth_Botm', 'Groundelev', 'Well_Elev', 'Screentop', 'Screenbot', 'Datetolab', 'Sampmethod']
+                for col in gw_cols:
+                    if col not in df2.columns.values:
+                        df2[col] = pd.NA
                 for x in df2.index[df2['Sampnum'] == result_sampnum]:
-                    srpid, location, time, matrix, fieldid, aocid, spx, spy, depthtop, depthbot, groundel, wellel, screentop, screenbot, dtlab, sampmeth = df2.loc[x, ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Depth_Top', 'Depth_Botm', 'Groundelev', 'Well_Elev', 'Screentop', 'Screenbot', 'Datetolab', 'Sampmethod']]
+                    srpid, location, time, matrix, fieldid, aocid, spx, spy, depthtop, depthbot, groundel, wellel, screentop, screenbot, dtlab, sampmeth = df2.loc[x, gw_cols]
                     srpid, location, time, matrix, fieldid, aocid, spx, spy, depthtop, depthbot, groundel, wellel, screentop, screenbot, dtlab, sampmeth = [clean_value(value) for value in (srpid, location, time, matrix, fieldid, aocid, spx, spy, depthtop, depthbot, groundel, wellel, screentop, screenbot, dtlab, sampmeth)]
                     dtlab = pd.to_datetime(dtlab)
                     location = site
@@ -457,7 +508,7 @@ def _import_tsv(file, db, samp_file, df, df2):
                             [{'Address': fieldid}]
                         )
                     else:
-                        fieldid = standardize_address(conn, gw_location_table, location, fieldid, address_cache)
+                        fieldid = standardize_address(conn, fieldid, address_cache, unique_cache)
                     conn.execute(
                         Update(gw_data).where(gw_data.c.Location_Name == location),
                         [{
@@ -492,8 +543,12 @@ def _import_tsv(file, db, samp_file, df, df2):
                     )
             elif labtype == 'Soil':
                 insert_result(conn, soil_data, result_record, mark_non_total_as_total=True)
+                soil_cols = ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']
+                for col in soil_cols:
+                    if col not in df2.columns.values:
+                        df2[col] = pd.NA
                 for x in df2.index[df2['Sampnum'] == result_sampnum]:
-                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']]
+                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, soil_cols]
                     srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = [clean_value(value) for value in (srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth)]
                     dtlab = pd.to_datetime(dtlab)
                     location = site
@@ -504,7 +559,7 @@ def _import_tsv(file, db, samp_file, df, df2):
                             [{'Address': fieldid}]
                         )
                     else:
-                        fieldid = standardize_address(conn, soil_location_table, location, fieldid, address_cache)
+                        fieldid = standardize_address(conn, fieldid, address_cache, unique_cache)
                     conn.execute(
                         Update(soil_data).where(soil_data.c.Location_Name == location),
                         [{
@@ -533,8 +588,12 @@ def _import_tsv(file, db, samp_file, df, df2):
                     )
             elif labtype == 'Porewater':
                 insert_result(conn, porewater_data, result_record)
+                pore_cols = ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']
+                for col in pore_cols:
+                    if col not in df2.columns.values:
+                        df2[col] = pd.NA
                 for x in df2.index[df2['Sampnum'] == result_sampnum]:
-                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']]
+                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, pore_cols]
                     srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = [clean_value(value) for value in (srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth)]
                     dtlab = pd.to_datetime(dtlab)
                     location = site
@@ -545,7 +604,7 @@ def _import_tsv(file, db, samp_file, df, df2):
                             [{'Address': fieldid}]
                         )
                     else:
-                        fieldid = standardize_address(conn, porewater_location_table, location, fieldid, address_cache)
+                        fieldid = standardize_address(conn, fieldid, address_cache, unique_cache)
                     conn.execute(
                         Update(porewater_data).where(porewater_data.c.Location_Name == location),
                         [{
@@ -574,8 +633,12 @@ def _import_tsv(file, db, samp_file, df, df2):
                     )
             else:
                 insert_result(conn, other_data, result_record)
+                other_cols = ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']
+                for col in other_cols:
+                    if col not in df2.columns.values:
+                        df2[col] = pd.NA
                 for x in df2.index[df2['Sampnum'] == result_sampnum]:
-                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, ['SRPID', 'Sampnum', 'Samptime', 'Matrix', 'Fieldid', 'Aocid', 'Sp_X', 'Sp_Y', 'Datetolab', 'Sampmethod']]
+                    srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = df2.loc[x, other_cols]
                     srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth = [clean_value(value) for value in (srpid, location, time, matrix, fieldid, aocid, spx, spy, dtlab, sampmeth)]
                     dtlab = pd.to_datetime(dtlab)
                     location = site
@@ -586,7 +649,7 @@ def _import_tsv(file, db, samp_file, df, df2):
                             [{'Address': fieldid}]
                         )
                     else:
-                        fieldid = standardize_address(conn, other_location_table, location, fieldid, address_cache)
+                        fieldid = standardize_address(conn, fieldid, address_cache, unique_cache)
                     conn.execute(
                         Update(other_data).where(other_data.c.Location_Name == location),
                         [{
